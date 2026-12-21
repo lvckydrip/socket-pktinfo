@@ -12,6 +12,8 @@ All notable changes to this project are documented in this file. The format is b
 - Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, which receives
   datagrams from inside a tokio task without blocking worker threads
   (`AsyncFd` on Unix, a dedicated receive thread on Windows). Closes #1.
+  Requires Rust 1.85+ (edition-2024 transitive deps via `mio`/`windows-sys`);
+  the rest of the crate keeps the 1.71 MSRV.
 
 ## [0.4.3] - 2026-12-03
 

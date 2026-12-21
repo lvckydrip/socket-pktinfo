@@ -39,7 +39,9 @@ fn main() -> std::io::Result<()> {
 ## Tokio support (feature `tokio`)
 
 Enable the optional `tokio` feature to receive datagrams from inside a tokio
-task without blocking worker threads:
+task without blocking worker threads. Note that this feature requires
+**Rust 1.85 or newer** (its transitive dependencies via `mio`/`windows-sys`
+use edition 2024 manifests); the rest of the crate keeps the 1.71 MSRV.
 
 ```toml
 socket-pktinfo = { version = "0.4", features = ["tokio"] }
