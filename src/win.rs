@@ -132,6 +132,47 @@ impl PktInfoUdpSocket {
         })
     }
 
+    /// Takes ownership of an existing bound UDP socket and enables packet-info
+    /// reception on it.
+    ///
+    /// This is the entry point for sockets that were created elsewhere, e.g.
+    /// `tokio::net::UdpSocket::into_std()`. The socket must already be bound;
+    /// the packet-info option is enabled on whatever address family the socket
+    /// uses (IPv4 or IPv6).
+    pub fn from_std(socket: std::net::UdpSocket) -> io::Result<PktInfoUdpSocket> {
+        use std::os::windows::io::AsSocket;
+
+        let socket = Socket::from(socket);
+        let domain = match socket.local_addr()?.as_socket() {
+            Some(std::net::SocketAddr::V4(_)) => Domain::IPV4,
+            Some(std::net::SocketAddr::V6(_)) => Domain::IPV6,
+            _ => return Err(Error::from(ErrorKind::Unsupported)),
+        };
+
+        match domain {
+            Domain::IPV4 => unsafe {
+                setsockopt(socket.as_raw_socket(), IPPROTO_IP, IP_PKTINFO, true as i32)?;
+            },
+            Domain::IPV6 => unsafe {
+                setsockopt(
+                    socket.as_raw_socket(),
+                    IPPROTO_IPV6,
+                    IPV6_PKTINFO,
+                    true as i32,
+                )?;
+            },
+            _ => return Err(Error::from(ErrorKind::Unsupported)),
+        }
+
+        let wsarecvmsg: WSARecvMsgExtension = locate_wsarecvmsg(socket.as_raw_socket())?;
+
+        Ok(PktInfoUdpSocket {
+            socket,
+            domain,
+            wsarecvmsg,
+        })
+    }
+
     pub fn domain(&self) -> Domain {
         self.domain
     }

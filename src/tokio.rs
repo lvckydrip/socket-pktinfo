@@ -85,12 +85,22 @@ impl AsyncPktInfoUdpSocket {
             SocketAddr::V4(_) => Domain::IPV4,
             SocketAddr::V6(_) => Domain::IPV6,
         };
-        Self::bind_with_domain(domain, &SockAddr::from(addr))
+        let socket = PktInfoUdpSocket::new(domain)?;
+        socket.bind(&SockAddr::from(addr))?;
+        Self::from_pktinfo(socket)
     }
 
-    fn bind_with_domain(domain: Domain, addr: &SockAddr) -> io::Result<Self> {
-        let socket = PktInfoUdpSocket::new(domain)?;
-        socket.bind(addr)?;
+    /// Takes ownership of an existing socket (e.g. from
+    /// `tokio::net::UdpSocket::into_std()`) and enables packet-info reception
+    /// on it. The socket must already be bound.
+    ///
+    /// Enabling the option sets it for all future receives; datagrams received
+    /// before the call carry no packet info.
+    pub fn from_std(socket: std::net::UdpSocket) -> io::Result<Self> {
+        Self::from_pktinfo(PktInfoUdpSocket::from_std(socket)?)
+    }
+
+    fn from_pktinfo(socket: PktInfoUdpSocket) -> io::Result<Self> {
         let local = socket.local_addr()?;
         // Keep an independent std handle so `send_to` works on Windows, where
         // the sync socket itself is moved into the dedicated receive thread.
