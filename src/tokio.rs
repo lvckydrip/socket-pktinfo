@@ -21,11 +21,12 @@
 //!
 //! ```no_run
 //! use socket_pktinfo::{AsyncPktInfoUdpSocket, PktInfo};
-//! use std::net::UdpSocket;
+//! use std::net::{SocketAddr, UdpSocket};
 //!
 //! #[tokio::main]
 //! async fn main() -> std::io::Result<()> {
-//!     let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:8000")?;
+//!     let socket =
+//!         AsyncPktInfoUdpSocket::bind("0.0.0.0:8000".parse::<SocketAddr>().unwrap())?;
 //!     let client = UdpSocket::bind("127.0.0.1:0")?;
 //!     client.send_to(b"hello", socket.local_addr()?)?;
 //!
