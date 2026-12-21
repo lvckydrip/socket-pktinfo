@@ -1,6 +1,10 @@
 //! Async integration with the [tokio](https://tokio.rs) runtime, behind the
 //! `tokio` feature.
 //!
+//! This feature requires Rust 1.85 or newer: its transitive dependencies
+//! (`mio` -> `windows-sys` -> `windows-link`) ship edition-2024 manifests,
+//! which older Cargos cannot parse. The rest of the crate keeps the 1.71 MSRV.
+//!
 //! [`AsyncPktInfoUdpSocket`] wraps [`PktInfoUdpSocket`] so that receiving can
 //! be awaited inside a tokio task without blocking a worker thread.
 //!

@@ -27,12 +27,11 @@ jobs:
         run: cargo fmt -- --check
       - name: Build
         run: cargo build
-      - name: Build (tokio feature)
-        run: cargo build --features tokio
       - name: Run clippy and fail if any warnings
         run: cargo clippy -- -D warnings
-      - name: Run clippy (tokio feature) and fail if any warnings
-        run: cargo clippy --features tokio -- -D warnings
+      # The tokio feature is built/clippy-checked in the test job instead: it
+      # pulls in tokio -> mio -> windows-sys -> windows-link, whose edition-2024
+      # manifests require a newer Cargo than the MSRV toolchain pinned here.
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -74,6 +73,13 @@ jobs:
         run: Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceIndex, InterfaceAlias, IPAddress
       - name: Run tests
         run: cargo test --no-fail-fast -- --nocapture
+      # The tokio feature needs Rust >= 1.85 (edition-2024 transitive deps via
+      # mio/windows-sys), which this job's stable toolchain provides, unlike the
+      # MSRV-pinned build job.
+      - name: Build (tokio feature)
+        run: cargo build --features tokio
+      - name: Run clippy (tokio feature) and fail if any warnings
+        run: cargo clippy --features tokio --all-targets -- -D warnings
       - name: Run tests (tokio feature)
         run: cargo test --features tokio --no-fail-fast -- --nocapture
 
