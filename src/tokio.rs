@@ -34,8 +34,8 @@
 //!     let client = UdpSocket::bind("127.0.0.1:0")?;
 //!     client.send_to(b"hello", socket.local_addr()?)?;
 //!
-//!     let (n, info): (usize, PktInfo) = socket.recv().await?;
-//!     println!("{} bytes, destination {}", n, info.addr_dst);
+//!     let (info, payload): (PktInfo, Vec<u8>) = socket.recv().await?;
+//!     println!("{} bytes, destination {}", payload.len(), info.addr_dst);
 //!     Ok(())
 //! }
 //! ```
@@ -155,10 +155,11 @@ impl AsyncPktInfoUdpSocket {
     /// Receives the next datagram, awaiting until one is available without
     /// blocking a tokio worker thread.
     ///
-    /// Returns `(bytes_received, info)` where `info.addr_dst` is the header
-    /// destination address of the datagram. Note that `addr_dst` carries no
-    /// port; the destination port is `self.local_addr()?.port()`.
-    pub async fn recv(&self) -> io::Result<(usize, PktInfo)> {
+    /// Returns `(info, payload)` where `payload` is the datagram's bytes and
+    /// `info.addr_dst` is the header destination address of the datagram. Note
+    /// that `addr_dst` carries no port; the destination port is
+    /// `self.local_addr()?.port()`.
+    pub async fn recv(&self) -> io::Result<(PktInfo, Vec<u8>)> {
         #[cfg(unix)]
         {
             let mut buf = vec![0u8; MAX_DATAGRAM];
@@ -169,7 +170,8 @@ impl AsyncPktInfoUdpSocket {
                     Err(_would_block) => continue,
                 }
             };
-            Ok((n, info))
+            buf.truncate(n);
+            Ok((info, buf))
         }
         #[cfg(windows)]
         {
@@ -180,7 +182,7 @@ impl AsyncPktInfoUdpSocket {
                 .await
                 .map_err(|_| io::Error::new(io::ErrorKind::Other, "recv blocking task panicked"))?;
             match received {
-                Ok(Ok((_n, info, _buf))) => Ok((_n, info)),
+                Ok(Ok((_n, info, buf))) => Ok((info, buf)),
                 Ok(Err(e)) => Err(e),
                 Err(_) => Err(io::Error::new(
                     io::ErrorKind::NotConnected,

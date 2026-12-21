@@ -58,10 +58,10 @@ async fn main() -> std::io::Result<()> {
     let client = UdpSocket::bind("127.0.0.1:0")?;
     client.send_to(b"hello", socket.local_addr()?)?;
 
-    let (bytes_received, info) = socket.recv().await?;
+    let (info, payload) = socket.recv().await?;
     println!(
         "{} bytes from src {} with destination ip {}",
-        bytes_received, info.addr_src, info.addr_dst
+        payload.len(), info.addr_src, info.addr_dst
     );
     Ok(())
 }

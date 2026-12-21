@@ -21,10 +21,12 @@ async fn recv_metadata_matches_sync_path() {
         )
         .unwrap();
 
-    let (_n, info) = socket.recv().await.unwrap();
+    let (info, payload) = socket.recv().await.unwrap();
     assert_eq!(info.addr_src, sender.local_addr().unwrap());
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
     assert_ne!(info.if_index, 0);
+    // recv returns the datagram bytes, truncated to the actual length.
+    assert_eq!(payload, b"pktinfo");
 }
 
 #[tokio::test]
@@ -92,7 +94,7 @@ async fn recv_does_not_block_worker_threads() {
         )
         .unwrap();
 
-    let (_n, info) = recv_task.await.unwrap();
+    let (info, _payload) = recv_task.await.unwrap();
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
     heartbeat.abort();
 }
@@ -115,7 +117,7 @@ async fn from_std_converts_existing_tokio_socket() {
         )
         .unwrap();
 
-    let (_n, info) = socket.recv().await.unwrap();
+    let (info, _payload) = socket.recv().await.unwrap();
     assert_eq!(info.addr_src, sender.local_addr().unwrap());
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
 }
@@ -156,6 +158,6 @@ async fn to_tokio_socket_shares_handle_for_external_apis() {
             SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
         )
         .unwrap();
-    let (_n, info) = socket.recv().await.unwrap();
+    let (info, _payload) = socket.recv().await.unwrap();
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
 }
