@@ -192,6 +192,51 @@ impl AsyncPktInfoUdpSocket {
         }
     }
 
+    /// Tries to receive a datagram without waiting.
+    ///
+    /// Returns `Ok(None)` immediately when no datagram is pending, instead of
+    /// parking the task like [`recv`](Self::recv) does. On Unix this issues a
+    /// single nonblocking receive and maps `WouldBlock` to `None`; on Windows
+    /// it drains the receive thread's channel without blocking.
+    ///
+    /// On Windows note that the dedicated receive thread may still be inside
+    /// `recvmsg` when this returns `None`: a datagram that arrives a moment
+    /// later will be delivered to the channel, not lost. Callers that need to
+    /// distinguish "empty right now" from "permanently drained" should treat
+    /// `None` as "check again later", exactly as with
+    /// [`tokio::sync::mprecv::Receiver::try_recv`].
+    pub fn try_recv(&self) -> io::Result<Option<(PktInfo, Vec<u8>)>> {
+        #[cfg(unix)]
+        {
+            // The socket is nonblocking (set in from_pktinfo), so a direct
+            // recv never parks: an empty queue returns WouldBlock, which we
+            // map to None. No AsyncFd guard is needed for a single attempt.
+            let mut buf = vec![0u8; MAX_DATAGRAM];
+            match self.inner.get_ref().recv(&mut buf) {
+                Ok((n, info)) => {
+                    buf.truncate(n);
+                    Ok(Some((info, buf)))
+                }
+                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(windows)]
+        {
+            // The receive thread only pushes after a datagram arrives, so an
+            // empty channel means "nothing pending right now".
+            match self.rx.lock().unwrap().try_recv() {
+                Ok(Ok((_n, info, buf))) => Ok(Some((info, buf))),
+                Ok(Err(e)) => Err(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "recv thread ended",
+                )),
+            }
+        }
+    }
+
     /// Sends `buf` to `addr`.
     ///
     /// On Unix this is performed via `try_io` on the registered socket. On

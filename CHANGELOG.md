@@ -12,6 +12,10 @@ All notable changes to this project are documented in this file. The format is b
 - `PktInfoUdpSocket::from_std` and `AsyncPktInfoUdpSocket::from_std`: convert an
   existing bound socket (e.g. from `tokio::net::UdpSocket::into_std`) and enable
   packet-info reception on it.
+- `AsyncPktInfoUdpSocket::try_recv`: non-blocking receive returning `Ok(None)`
+  when no datagram is pending.
+- `AsyncPktInfoUdpSocket::to_tokio_socket`: share the handle with APIs that
+  require a `&tokio::net::UdpSocket`.
 - Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, whose `recv`
   returns `(PktInfo, Vec<u8>)` — the datagram bytes plus packet info — and
   which receives datagrams from inside a tokio task without blocking worker
