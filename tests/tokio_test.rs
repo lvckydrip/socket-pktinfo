@@ -96,3 +96,26 @@ async fn recv_does_not_block_worker_threads() {
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
     heartbeat.abort();
 }
+
+#[tokio::test]
+async fn from_std_converts_existing_tokio_socket() {
+    // The use case from the issue thread: start with a plain tokio socket,
+    // convert it, and packet info must work afterwards.
+    let tokio_socket = tokio::net::UdpSocket::bind("0.0.0.0:0").await.unwrap();
+    let addr = tokio_socket.local_addr().unwrap();
+
+    let socket = AsyncPktInfoUdpSocket::from_std(tokio_socket.into_std().unwrap()).unwrap();
+    assert_eq!(socket.local_addr().unwrap(), addr);
+
+    let sender = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    sender
+        .send_to(
+            b"pktinfo",
+            SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
+        )
+        .unwrap();
+
+    let (_n, info) = socket.recv().await.unwrap();
+    assert_eq!(info.addr_src, sender.local_addr().unwrap());
+    assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
+}

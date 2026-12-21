@@ -75,3 +75,16 @@ If you only need a plain `std::net::UdpSocket` (e.g. for
 `tokio::net::UdpSocket::from_std`), use `PktInfoUdpSocket::into_std()` or
 `try_clone_std()` — no feature required. Note that packet info is not
 available through the converted socket.
+
+The conversion also works the other way: `PktInfoUdpSocket::from_std`
+(and `AsyncPktInfoUdpSocket::from_std` with the feature) takes an existing
+bound socket and enables packet-info reception on it:
+
+```rust
+let tokio_socket = tokio::net::UdpSocket::bind("0.0.0.0:8000").await?;
+let socket = AsyncPktInfoUdpSocket::from_std(tokio_socket.into_std()?)?;
+// socket.recv().await now reports info.addr_dst
+```
+
+Datagrams received *before* the conversion carry no packet info; the option
+applies to receives after the call.

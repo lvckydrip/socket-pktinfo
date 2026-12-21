@@ -9,6 +9,9 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - `PktInfoUdpSocket::local_addr` and `PktInfoUdpSocket::into_std` on all platforms.
+- `PktInfoUdpSocket::from_std` and `AsyncPktInfoUdpSocket::from_std`: convert an
+  existing bound socket (e.g. from `tokio::net::UdpSocket::into_std`) and enable
+  packet-info reception on it.
 - Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, which receives
   datagrams from inside a tokio task without blocking worker threads
   (`AsyncFd` on Unix, a dedicated receive thread on Windows). Closes #1.

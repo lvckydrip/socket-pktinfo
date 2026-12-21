@@ -106,6 +106,56 @@ impl PktInfoUdpSocket {
         Ok(PktInfoUdpSocket { socket, domain })
     }
 
+    /// Takes ownership of an existing bound UDP socket and enables packet-info
+    /// reception on it.
+    ///
+    /// This is the entry point for sockets that were created elsewhere, e.g.
+    /// `tokio::net::UdpSocket::into_std()`. The socket must already be bound;
+    /// the packet-info option is enabled on whatever address family the socket
+    /// uses (IPv4 or IPv6). Note that enabling the option after datagrams have
+    /// already been received is fine — packet info is reported for datagrams
+    /// received while the option is set.
+    pub fn from_std(socket: std::net::UdpSocket) -> io::Result<PktInfoUdpSocket> {
+        let socket = Socket::from(socket);
+        let domain = match socket.local_addr()?.as_socket() {
+            Some(std::net::SocketAddr::V4(_)) => Domain::IPV4,
+            Some(std::net::SocketAddr::V6(_)) => Domain::IPV6,
+            _ => return Err(Error::from(ErrorKind::Unsupported)),
+        };
+
+        match domain {
+            #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
+            Domain::IPV4 => unsafe {
+                setsockopt(
+                    socket.as_raw_fd(),
+                    libc::IPPROTO_IP,
+                    libc::IP_RECVDSTADDR,
+                    1,
+                )?;
+                setsockopt(socket.as_raw_fd(), libc::IPPROTO_IP, libc::IP_RECVIF, 1)?;
+            },
+            #[cfg(not(any(
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "dragonfly"
+            )))]
+            Domain::IPV4 => unsafe {
+                setsockopt(socket.as_raw_fd(), libc::IPPROTO_IP, libc::IP_PKTINFO, 1)?;
+            },
+            Domain::IPV6 => unsafe {
+                setsockopt(
+                    socket.as_raw_fd(),
+                    libc::IPPROTO_IPV6,
+                    libc::IPV6_RECVPKTINFO,
+                    1,
+                )?;
+            },
+            _ => return Err(Error::from(ErrorKind::Unsupported)),
+        }
+
+        Ok(PktInfoUdpSocket { socket, domain })
+    }
+
     pub fn domain(&self) -> Domain {
         self.domain
     }
