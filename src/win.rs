@@ -205,6 +205,15 @@ impl PktInfoUdpSocket {
         self.socket.bind(addr)
     }
 
+    /// Returns the socket address that this socket was bound to.
+    pub fn local_addr(&self) -> io::Result<std::net::SocketAddr> {
+        self.socket.local_addr().and_then(|addr| {
+            addr.as_socket().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "bound address is not IP")
+            })
+        })
+    }
+
     pub fn send(&self, buf: &[u8]) -> io::Result<usize> {
         self.socket.send(buf)
     }
@@ -309,6 +318,15 @@ impl PktInfoUdpSocket {
     /// This is useful to mix and match functionality from this crate with stdlib or other crates.
     pub fn try_clone_std(&self) -> io::Result<std::net::UdpSocket> {
         Ok(self.socket.try_clone()?.into())
+    }
+
+    /// Converts this PktInfoUdpSocket into a std UdpSocket.
+    ///
+    /// The returned socket no longer provides packet information on receive.
+    /// This is useful for integrating with crates that expect a
+    /// `std::net::UdpSocket`, e.g. `tokio::net::UdpSocket::from_std`.
+    pub fn into_std(self) -> std::net::UdpSocket {
+        self.socket.into()
     }
 }
 
