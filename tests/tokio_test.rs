@@ -119,3 +119,43 @@ async fn from_std_converts_existing_tokio_socket() {
     assert_eq!(info.addr_src, sender.local_addr().unwrap());
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
 }
+
+#[tokio::test]
+async fn to_tokio_socket_shares_handle_for_external_apis() {
+    // Case A: an external API needs a &tokio::net::UdpSocket (e.g. to send).
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+
+    let shared = socket.to_tokio_socket().await.unwrap();
+    assert_eq!(shared.local_addr().unwrap(), addr);
+
+    // The library-side socket can send...
+    let peer = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    shared
+        .send_to(
+            b"via-clone",
+            SocketAddr::new(
+                IpAddr::from(Ipv4Addr::LOCALHOST),
+                peer.local_addr().unwrap().port(),
+            ),
+        )
+        .await
+        .unwrap();
+    let mut buf = [0u8; 32];
+    let (n, _) = peer.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"via-clone");
+
+    // ...and the wrapper still receives with packet info (no datagrams were
+    // sent to it in this test, so send one).
+    let client = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    client
+        .send_to(
+            b"pktinfo",
+            SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
+        )
+        .unwrap();
+    let (_n, info) = socket.recv().await.unwrap();
+    assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
+}
