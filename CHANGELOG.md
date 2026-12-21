@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file. The format is b
   when no datagram is pending.
 - `AsyncPktInfoUdpSocket::to_tokio_socket`: share the handle with APIs that
   require a `&tokio::net::UdpSocket`.
+- `AsyncPktInfoUdpSocket::into_tokio_socket` and `::into_std`: consuming
+  conversions back to a plain tokio/std socket.
 - Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, whose `recv`
   returns `(PktInfo, Vec<u8>)` — the datagram bytes plus packet info — and
   which receives datagrams from inside a tokio task without blocking worker

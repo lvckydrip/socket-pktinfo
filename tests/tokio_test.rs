@@ -195,3 +195,43 @@ async fn try_recv_returns_none_when_empty_and_some_when_pending() {
     // Drained again.
     assert!(socket.try_recv().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn into_tokio_socket_consuming_conversion_keeps_socket_alive() {
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+
+    // Consume the wrapper; the same socket must come back out.
+    let tokio_socket = socket.into_tokio_socket().unwrap();
+    assert_eq!(tokio_socket.local_addr().unwrap(), addr);
+
+    // Round-trip through the converted socket.
+    let peer = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    tokio_socket
+        .send_to(
+            b"after-convert",
+            SocketAddr::new(
+                IpAddr::from(Ipv4Addr::LOCALHOST),
+                peer.local_addr().unwrap().port(),
+            ),
+        )
+        .await
+        .unwrap();
+    let mut buf = [0u8; 32];
+    let (n, _) = peer.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"after-convert");
+
+    // And inbound datagrams reach the converted tokio socket too.
+    let client = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    client
+        .send_to(
+            b"inbound",
+            SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
+        )
+        .unwrap();
+    let (n, from) = tokio_socket.recv_from(&mut buf).await.unwrap();
+    assert_eq!(&buf[..n], b"inbound");
+    assert_eq!(from.port(), client.local_addr().unwrap().port());
+}

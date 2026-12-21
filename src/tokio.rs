@@ -337,4 +337,50 @@ impl AsyncPktInfoUdpSocket {
             )
         })
     }
+
+    /// Consumes the wrapper and returns the underlying socket as a plain
+    /// [`tokio::net::UdpSocket`], leaving a single owner of the handle.
+    ///
+    /// This is the consuming counterpart of [`from_std`](Self::from_std): the
+    /// socket survives the conversion, but packet-info reception does not —
+    /// the returned socket uses plain `recv_from` without cmsg parsing. On
+    /// Windows the dedicated receive thread ends when this wrapper drops.
+    ///
+    /// Use [`to_tokio_socket`](Self::to_tokio_socket) instead when you need
+    /// to keep receiving with packet info while also handing a socket to
+    /// other code.
+    pub fn into_tokio_socket(self) -> io::Result<tokio::net::UdpSocket> {
+        let std_socket = self.into_std()?;
+        tokio::net::UdpSocket::from_std(std_socket).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("could not convert socket to tokio: {}", e),
+            )
+        })
+    }
+
+    /// Consumes the wrapper and returns the underlying [`std::net::UdpSocket`].
+    ///
+    /// Packet-info reception is enabled on the returned socket (the option
+    /// lives on the fd), but reading packet info requires `recvmsg`; the std
+    /// and tokio APIs discard control messages.
+    pub fn into_std(self) -> io::Result<std::net::UdpSocket> {
+        #[cfg(unix)]
+        {
+            Ok(self.inner.into_inner().into_std())
+        }
+        #[cfg(windows)]
+        {
+            // The std handle kept for the Windows send path is the same
+            // socket; hand it over. The Arc may still be shared with an
+            // in-flight recv, in which case the socket is cloned out.
+            match std::sync::Arc::try_unwrap(self.std_handle) {
+                Ok(mutex) => match mutex.into_inner() {
+                    Ok(socket) => Ok(socket),
+                    Err(poisoned) => Ok(poisoned.into_inner()),
+                },
+                Err(arc) => Ok(arc.lock().unwrap().try_clone()?),
+            }
+        }
+    }
 }
