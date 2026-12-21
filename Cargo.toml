@@ -45,4 +45,4 @@ version = "0.2.189"
 version = "2.0.5"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros", "time", "net"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "net"] }
