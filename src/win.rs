@@ -140,8 +140,6 @@ impl PktInfoUdpSocket {
     /// the packet-info option is enabled on whatever address family the socket
     /// uses (IPv4 or IPv6).
     pub fn from_std(socket: std::net::UdpSocket) -> io::Result<PktInfoUdpSocket> {
-        use std::os::windows::io::AsSocket;
-
         let socket = Socket::from(socket);
         let domain = match socket.local_addr()?.as_socket() {
             Some(std::net::SocketAddr::V4(_)) => Domain::IPV4,

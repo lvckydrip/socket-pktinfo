@@ -161,3 +161,37 @@ async fn to_tokio_socket_shares_handle_for_external_apis() {
     let (info, _payload) = socket.recv().await.unwrap();
     assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
 }
+
+#[tokio::test]
+async fn try_recv_returns_none_when_empty_and_some_when_pending() {
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+
+    // Nothing sent yet: try_recv must return None immediately, not block.
+    assert!(socket.try_recv().unwrap().is_none());
+
+    let sender = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    sender
+        .send_to(
+            b"pktinfo",
+            SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
+        )
+        .unwrap();
+
+    // The datagram is in the kernel queue; on Windows it may take a moment for
+    // the receive thread to move it into the channel, so allow a brief spin.
+    let mut got = None;
+    for _ in 0..200 {
+        if let Some((info, payload)) = socket.try_recv().unwrap() {
+            got = Some((info, payload));
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let (info, payload) = got.expect("try_recv never returned the datagram");
+    assert_eq!(payload, b"pktinfo");
+    assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
+
+    // Drained again.
+    assert!(socket.try_recv().unwrap().is_none());
+}

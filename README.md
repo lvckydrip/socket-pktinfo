@@ -88,3 +88,13 @@ let socket = AsyncPktInfoUdpSocket::from_std(tokio_socket.into_std()?)?;
 
 Datagrams received *before* the conversion carry no packet info; the option
 applies to receives after the call.
+
+`AsyncPktInfoUdpSocket::try_recv` returns `Ok(None)` immediately when no
+datagram is pending, for polling patterns that must not park the task:
+
+```rust
+match socket.try_recv()? {
+    Some((info, payload)) => { /* handle it */ }
+    None => { /* nothing pending right now */ }
+}
+```
