@@ -14,9 +14,9 @@ All notable changes to this project are documented in this file. The format is b
   packet-info reception on it.
 - `AsyncPktInfoUdpSocket::try_recv`: non-blocking receive returning `Ok(None)`
   when no datagram is pending.
-- `AsyncPktInfoUdpSocket::to_tokio_socket`: share the handle with APIs that
+- `AsyncPktInfoUdpSocket::try_clone_tokio`: share the handle with APIs that
   require a `&tokio::net::UdpSocket`.
-- `AsyncPktInfoUdpSocket::into_tokio_socket` and `::into_std`: consuming
+- `AsyncPktInfoUdpSocket::into_tokio` and `::into_std`: consuming
   conversions back to a plain tokio/std socket.
 - Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, whose `recv`
   returns `(PktInfo, Vec<u8>)` — the datagram bytes plus packet info — and

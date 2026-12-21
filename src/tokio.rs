@@ -328,7 +328,7 @@ impl AsyncPktInfoUdpSocket {
     /// for load-balanced servers); if it only sends, there is no contention.
     /// The clone does not report packet info on receive — use this wrapper's
     /// [`recv`](Self::recv) when you need `addr_dst`.
-    pub async fn to_tokio_socket(&self) -> io::Result<tokio::net::UdpSocket> {
+    pub fn try_clone_tokio(&self) -> io::Result<tokio::net::UdpSocket> {
         let std_socket = self.try_clone_std()?;
         tokio::net::UdpSocket::from_std(std_socket).map_err(|e| {
             io::Error::new(
@@ -346,10 +346,10 @@ impl AsyncPktInfoUdpSocket {
     /// the returned socket uses plain `recv_from` without cmsg parsing. On
     /// Windows the dedicated receive thread ends when this wrapper drops.
     ///
-    /// Use [`to_tokio_socket`](Self::to_tokio_socket) instead when you need
+    /// Use [`try_clone_tokio`](Self::try_clone_tokio) instead when you need
     /// to keep receiving with packet info while also handing a socket to
     /// other code.
-    pub fn into_tokio_socket(self) -> io::Result<tokio::net::UdpSocket> {
+    pub fn into_tokio(self) -> io::Result<tokio::net::UdpSocket> {
         let std_socket = self.into_std()?;
         tokio::net::UdpSocket::from_std(std_socket).map_err(|e| {
             io::Error::new(
