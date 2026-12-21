@@ -269,4 +269,25 @@ impl AsyncPktInfoUdpSocket {
             self.std_handle.lock().unwrap().try_clone()
         }
     }
+
+    /// Returns a plain [`tokio::net::UdpSocket`] sharing this socket's handle,
+    /// for APIs that require a `&tokio::net::UdpSocket`.
+    ///
+    /// # Datagram sharing
+    ///
+    /// A UDP socket has a single receive queue, and `dup`/`try_clone` shares
+    /// it: each datagram is delivered to exactly one reader. If the other side
+    /// also calls `recv`, datagrams are split between the two sockets (fine
+    /// for load-balanced servers); if it only sends, there is no contention.
+    /// The clone does not report packet info on receive — use this wrapper's
+    /// [`recv`](Self::recv) when you need `addr_dst`.
+    pub async fn to_tokio_socket(&self) -> io::Result<tokio::net::UdpSocket> {
+        let std_socket = self.try_clone_std()?;
+        tokio::net::UdpSocket::from_std(std_socket).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("could not convert cloned socket to tokio: {}", e),
+            )
+        })
+    }
 }
