@@ -49,6 +49,15 @@ use std::net::SocketAddr;
 /// this are truncated by the kernel on receive anyway).
 const MAX_DATAGRAM: usize = 65536;
 
+/// A datagram handed from the Windows receive thread to the async wrapper.
+#[cfg(windows)]
+type Datagram = (usize, PktInfo, Vec<u8>);
+
+/// Channel receiver shared between the receive thread and `recv` calls.
+#[cfg(windows)]
+type DatagramReceiver =
+    std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<io::Result<Datagram>>>>;
+
 /// A [`PktInfoUdpSocket`] that can be received from inside a tokio task
 /// without blocking worker threads.
 ///
@@ -58,9 +67,7 @@ pub struct AsyncPktInfoUdpSocket {
     #[cfg(unix)]
     inner: tokio::io::unix::AsyncFd<PktInfoUdpSocket>,
     #[cfg(windows)]
-    rx: std::sync::Arc<
-        std::sync::Mutex<std::sync::mpsc::Receiver<io::Result<(usize, PktInfo, Vec<u8>)>>>,
-    >,
+    rx: DatagramReceiver,
     /// Independent std handle for sending (the sync socket itself is owned
     /// by the receive thread).
     #[cfg(windows)]
@@ -198,7 +205,7 @@ impl AsyncPktInfoUdpSocket {
             // The sync socket is owned by the recv thread; send through the
             // independent std clone kept alongside it.
             let std_socket = self.std_handle.lock().unwrap().try_clone()?;
-            tokio::task::spawn_blocking(move || std_socket.send_to(&buf, &addr))
+            tokio::task::spawn_blocking(move || std_socket.send_to(&buf, addr))
                 .await
                 .map_err(|_| io::Error::new(io::ErrorKind::Other, "send task panicked"))?
         }
@@ -249,7 +256,7 @@ impl AsyncPktInfoUdpSocket {
         }
         #[cfg(windows)]
         {
-            Ok(self.std_handle.lock().unwrap().try_clone()?)
+            self.std_handle.lock().unwrap().try_clone()
         }
     }
 }
