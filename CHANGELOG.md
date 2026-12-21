@@ -12,8 +12,10 @@ All notable changes to this project are documented in this file. The format is b
 - `PktInfoUdpSocket::from_std` and `AsyncPktInfoUdpSocket::from_std`: convert an
   existing bound socket (e.g. from `tokio::net::UdpSocket::into_std`) and enable
   packet-info reception on it.
-- Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, which receives
-  datagrams from inside a tokio task without blocking worker threads
+- Optional `tokio` feature providing `AsyncPktInfoUdpSocket`, whose `recv`
+  returns `(PktInfo, Vec<u8>)` — the datagram bytes plus packet info — and
+  which receives datagrams from inside a tokio task without blocking worker
+  threads
   (`AsyncFd` on Unix, a dedicated receive thread on Windows). Closes #1.
   Requires Rust 1.85+ (edition-2024 transitive deps via `mio`/`windows-sys`);
   the rest of the crate keeps the 1.71 MSRV.
