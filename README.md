@@ -36,3 +36,40 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 ```
+## Tokio support (feature `tokio`)
+
+Enable the optional `tokio` feature to receive datagrams from inside a tokio
+task without blocking worker threads:
+
+```toml
+socket-pktinfo = { version = "0.4", features = ["tokio"] }
+```
+
+```rust
+use socket_pktinfo::AsyncPktInfoUdpSocket;
+use std::net::{SocketAddr, UdpSocket};
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:8000".parse::<SocketAddr>().unwrap())?;
+
+    let client = UdpSocket::bind("127.0.0.1:0")?;
+    client.send_to(b"hello", socket.local_addr()?)?;
+
+    let (bytes_received, info) = socket.recv().await?;
+    println!(
+        "{} bytes from src {} with destination ip {}",
+        bytes_received, info.addr_src, info.addr_dst
+    );
+    Ok(())
+}
+```
+
+On Unix the wrapper uses `tokio::io::unix::AsyncFd`; on Windows (where
+`AsyncFd` does not exist) a dedicated receive thread forwards datagrams over
+a channel, so tokio worker threads are never blocked on either platform.
+
+If you only need a plain `std::net::UdpSocket` (e.g. for
+`tokio::net::UdpSocket::from_std`), use `PktInfoUdpSocket::into_std()` or
+`try_clone_std()` — no feature required. Note that packet info is not
+available through the converted socket.

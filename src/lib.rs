@@ -49,6 +49,11 @@ mod unix;
 #[cfg(not(windows))]
 pub use unix::*;
 
+#[cfg(feature = "tokio")]
+mod tokio;
+#[cfg(feature = "tokio")]
+pub use tokio::AsyncPktInfoUdpSocket;
+
 /// Buffer for control (ancillary) messages, aligned for the platform's control-message
 /// header (`cmsghdr`/`WSACMSGHDR`), whose alignment is at most 8 bytes. Packet info needs
 /// well under 100 bytes; the spare room avoids truncating it if other control messages

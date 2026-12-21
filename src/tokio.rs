@@ -1,0 +1,250 @@
+//! Async integration with the [tokio](https://tokio.rs) runtime, behind the
+//! `tokio` feature.
+//!
+//! [`AsyncPktInfoUdpSocket`] wraps [`PktInfoUdpSocket`] so that receiving can
+//! be awaited inside a tokio task without blocking a worker thread.
+//!
+//! # Platform notes
+//!
+//! - On Unix (Linux, Android, macOS, iOS, and the BSDs), the wrapper uses
+//!   [`tokio::io::unix::AsyncFd`]: the task parks on `readable()` and the
+//!   actual `recvmsg` runs on a nonblocking socket via `try_io`, so it never
+//!   blocks. The socket is set to nonblocking on construction; call
+//!   [`AsyncPktInfoUdpSocket::set_nonblocking`] to change that.
+//! - On Windows, `AsyncFd` does not exist (IOCP is a completion model, not a
+//!   readiness model). Instead, a dedicated OS thread per socket performs the
+//!   blocking `recvmsg` and forwards datagrams over a channel; awaiting the
+//!   channel happens on tokio's blocking pool, so worker threads stay free.
+//!   The cost is one extra OS thread per socket.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use socket_pktinfo::{AsyncPktInfoUdpSocket, PktInfo};
+//! use std::net::UdpSocket;
+//!
+//! #[tokio::main]
+//! async fn main() -> std::io::Result<()> {
+//!     let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:8000")?;
+//!     let client = UdpSocket::bind("127.0.0.1:0")?;
+//!     client.send_to(b"hello", socket.local_addr()?)?;
+//!
+//!     let (n, info): (usize, PktInfo) = socket.recv().await?;
+//!     println!("{} bytes, destination {}", n, info.addr_dst);
+//!     Ok(())
+//! }
+//! ```
+
+use crate::{PktInfo, PktInfoUdpSocket};
+use socket2::{Domain, SockAddr};
+use std::io;
+use std::net::SocketAddr;
+
+/// Maximum size of a UDP datagram payload (IPv4 limit; IPv6 jumbograms beyond
+/// this are truncated by the kernel on receive anyway).
+const MAX_DATAGRAM: usize = 65536;
+
+/// A [`PktInfoUdpSocket`] that can be received from inside a tokio task
+/// without blocking worker threads.
+///
+/// See the [module docs](self) for platform behavior.
+pub struct AsyncPktInfoUdpSocket {
+    local: SocketAddr,
+    #[cfg(unix)]
+    inner: tokio::io::unix::AsyncFd<PktInfoUdpSocket>,
+    #[cfg(windows)]
+    rx: std::sync::Arc<
+        std::sync::Mutex<std::sync::mpsc::Receiver<io::Result<(usize, PktInfo, Vec<u8>)>>>,
+    >,
+    /// Independent std handle for sending (the sync socket itself is owned
+    /// by the receive thread).
+    #[cfg(windows)]
+    std_handle: std::sync::Arc<std::sync::Mutex<std::net::UdpSocket>>,
+}
+
+impl AsyncPktInfoUdpSocket {
+    /// Creates a new bound socket from a local address, e.g. `"0.0.0.0:8000"`
+    /// parsed as a [`SocketAddr`].
+    ///
+    /// On Unix the socket is set to nonblocking, which is required for the
+    /// `AsyncFd` integration to never block a worker thread.
+    pub fn bind(addr: SocketAddr) -> io::Result<Self> {
+        let domain = match addr {
+            SocketAddr::V4(_) => Domain::IPV4,
+            SocketAddr::V6(_) => Domain::IPV6,
+        };
+        Self::bind_with_domain(domain, &SockAddr::from(addr))
+    }
+
+    fn bind_with_domain(domain: Domain, addr: &SockAddr) -> io::Result<Self> {
+        let socket = PktInfoUdpSocket::new(domain)?;
+        socket.bind(addr)?;
+        let local = socket.local_addr()?;
+        // Keep an independent std handle so `send_to` works on Windows, where
+        // the sync socket itself is moved into the dedicated receive thread.
+        #[cfg(windows)]
+        let std_clone = socket.try_clone_std()?;
+
+        #[cfg(unix)]
+        {
+            // Nonblocking is required: `try_io` must never park the worker.
+            socket.set_nonblocking(true)?;
+            // SAFETY: `socket` is uniquely owned; no other handle to the fd
+            // exists (the socket2 Socket inside was not cloned).
+            let inner = unsafe { tokio::io::unix::AsyncFd::register(socket)? };
+            Ok(Self { inner, local })
+        }
+        #[cfg(windows)]
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("pktinfo-recv".into())
+                .spawn(move || {
+                    let socket = socket;
+                    loop {
+                        let mut buf = vec![0u8; MAX_DATAGRAM];
+                        match socket.recv(&mut buf) {
+                            Ok((n, info)) => {
+                                buf.truncate(n);
+                                if tx.send(Ok((n, info, buf))).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Err(e));
+                                break;
+                            }
+                        }
+                    }
+                })?;
+            Ok(Self {
+                rx: std::sync::Arc::new(std::sync::Mutex::new(rx)),
+                std_handle: std::sync::Arc::new(std::sync::Mutex::new(std_clone)),
+                local,
+            })
+        }
+    }
+
+    /// Returns the socket address that this socket was bound to.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        Ok(self.local)
+    }
+
+    /// Receives the next datagram, awaiting until one is available without
+    /// blocking a tokio worker thread.
+    ///
+    /// Returns `(bytes_received, info)` where `info.addr_dst` is the header
+    /// destination address of the datagram. Note that `addr_dst` carries no
+    /// port; the destination port is `self.local_addr()?.port()`.
+    pub async fn recv(&self) -> io::Result<(usize, PktInfo)> {
+        #[cfg(unix)]
+        {
+            let mut buf = vec![0u8; MAX_DATAGRAM];
+            let (n, info) = loop {
+                let mut guard = self.inner.readable().await?;
+                match guard.try_io(|inner| inner.get_ref().recv(&mut buf)) {
+                    Ok(result) => break result?,
+                    Err(_would_block) => continue,
+                }
+            };
+            Ok((n, info))
+        }
+        #[cfg(windows)]
+        {
+            let rx = std::sync::Arc::clone(&self.rx);
+            // The channel recv blocks, so run it on tokio's blocking pool;
+            // the dedicated thread does the actual recvmsg.
+            let received = tokio::task::spawn_blocking(move || rx.lock().unwrap().recv())
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::Other, "recv blocking task panicked"))?;
+            match received {
+                Ok(Ok((_n, info, _buf))) => Ok((_n, info)),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err(io::Error::new(
+                    io::ErrorKind::NotConnected,
+                    "recv thread ended",
+                )),
+            }
+        }
+    }
+
+    /// Sends `buf` to `addr`.
+    ///
+    /// On Unix this is performed via `try_io` on the registered socket. On
+    /// Windows it runs on the blocking pool, since the socket is shared with
+    /// the dedicated receive thread.
+    pub async fn send_to(&self, buf: &[u8], addr: SocketAddr) -> io::Result<usize> {
+        #[cfg(unix)]
+        {
+            let sock_addr = SockAddr::from(addr);
+            let mut guard = self.inner.writable().await?;
+            loop {
+                match guard.try_io(|inner| inner.get_ref().send_to(buf, &sock_addr)) {
+                    Ok(result) => return result,
+                    Err(_would_block) => {
+                        guard = self.inner.writable().await?;
+                    }
+                }
+            }
+        }
+        #[cfg(windows)]
+        {
+            let buf = buf.to_vec();
+            // The sync socket is owned by the recv thread; send through the
+            // independent std clone kept alongside it.
+            let std_socket = self.std_handle.lock().unwrap().try_clone()?;
+            tokio::task::spawn_blocking(move || std_socket.send_to(&buf, &addr))
+                .await
+                .map_err(|_| io::Error::new(io::ErrorKind::Other, "send task panicked"))?
+        }
+    }
+}
+
+#[cfg(unix)]
+impl std::fmt::Debug for AsyncPktInfoUdpSocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AsyncPktInfoUdpSocket")
+            .field("local_addr", &self.local)
+            .finish()
+    }
+}
+
+#[cfg(windows)]
+impl std::fmt::Debug for AsyncPktInfoUdpSocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AsyncPktInfoUdpSocket")
+            .field("local_addr", &self.local)
+            .finish()
+    }
+}
+
+#[cfg(unix)]
+impl std::os::unix::io::AsRawFd for AsyncPktInfoUdpSocket {
+    fn as_raw_fd(&self) -> std::os::unix::io::RawFd {
+        self.inner.get_ref().as_raw_fd()
+    }
+}
+
+#[cfg(windows)]
+impl std::os::windows::io::AsRawSocket for AsyncPktInfoUdpSocket {
+    fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+        self.std_handle.lock().unwrap().as_raw_socket()
+    }
+}
+
+impl AsyncPktInfoUdpSocket {
+    /// Creates a new independently owned std UdpSocket from this socket.
+    ///
+    /// Note: the clone does not carry packet-info reception (that lives on
+    /// the original socket); it shares the same underlying handle.
+    pub fn try_clone_std(&self) -> io::Result<std::net::UdpSocket> {
+        #[cfg(unix)]
+        {
+            self.inner.get_ref().try_clone_std()
+        }
+        #[cfg(windows)]
+        {
+            Ok(self.std_handle.lock().unwrap().try_clone()?)
+        }
+    }
+}

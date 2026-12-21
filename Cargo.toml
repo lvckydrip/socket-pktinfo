@@ -14,9 +14,19 @@ categories = ["network-programming"]
 exclude = [".github", ".idea"]
 description = "Small library to allow cross-platform handling of IP_PKTINFO and IPV6_PKTINFO with socket2 crate"
 
+[features]
+# Async integration with the tokio runtime. Off by default so that sync
+# consumers (e.g. mdns-sd) do not pull in tokio.
+tokio = ["dep:tokio"]
+
 [dependencies.socket2]
 version = "0.6"
 features = ["all"]
+
+[dependencies.tokio]
+version = "1"
+features = ["net", "rt"]
+optional = true
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61.2"
@@ -33,3 +43,6 @@ version = "0.2.189"
 # u32), so the tests that need it (ipv4_test, ipv6_test) don't run there.
 [target.'cfg(not(target_os = "illumos"))'.dev-dependencies.network-interface]
 version = "2.0.5"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time", "net"] }

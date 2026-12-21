@@ -1,0 +1,98 @@
+//! Tests for the tokio integration (`AsyncPktInfoUdpSocket`).
+//! Requires the `tokio` feature: `cargo test --features tokio`.
+#![cfg(feature = "tokio")]
+
+mod common;
+
+use socket_pktinfo::AsyncPktInfoUdpSocket;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::time::Duration;
+
+#[tokio::test]
+async fn recv_metadata_matches_sync_path() {
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+
+    let sender = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    sender
+        .send_to(
+            b"pktinfo",
+            SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
+        )
+        .unwrap();
+
+    let (_n, info) = socket.recv().await.unwrap();
+    assert_eq!(info.addr_src, sender.local_addr().unwrap());
+    assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
+    assert_ne!(info.if_index, 0);
+}
+
+#[tokio::test]
+async fn send_to_roundtrip() {
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+
+    let peer = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+
+    let sent = socket
+        .send_to(
+            b"hello",
+            SocketAddr::new(
+                IpAddr::from(Ipv4Addr::LOCALHOST),
+                peer.local_addr().unwrap().port(),
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent, 5);
+
+    let mut buf = [0u8; 32];
+    let (n, from) = peer.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..n], b"hello");
+    assert_eq!(from.port(), addr.port());
+}
+
+#[tokio::test]
+async fn recv_does_not_block_worker_threads() {
+    let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
+
+    let ticks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let heartbeat = {
+        let ticks = std::sync::Arc::clone(&ticks);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        })
+    };
+
+    let recv_task = {
+        let socket = std::sync::Arc::new(socket);
+        let socket = std::sync::Arc::clone(&socket);
+        tokio::spawn(async move { socket.recv().await.unwrap() })
+    };
+
+    // While the recv task is parked, the heartbeat must keep advancing.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ticks_during_wait = ticks.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        ticks_during_wait >= 4,
+        "worker threads appear blocked: only {} ticks in 300ms",
+        ticks_during_wait
+    );
+
+    let sender = UdpSocket::bind(SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    sender
+        .send_to(
+            b"pktinfo",
+            SocketAddr::new(IpAddr::from(Ipv4Addr::LOCALHOST), addr.port()),
+        )
+        .unwrap();
+
+    let (_n, info) = recv_task.await.unwrap();
+    assert_eq!(info.addr_dst, IpAddr::from(Ipv4Addr::LOCALHOST));
+    heartbeat.abort();
+}

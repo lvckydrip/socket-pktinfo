@@ -26,8 +26,12 @@ jobs:
         run: cargo fmt -- --check
       - name: Build
         run: cargo build
+      - name: Build (tokio feature)
+        run: cargo build --features tokio
       - name: Run clippy and fail if any warnings
         run: cargo clippy -- -D warnings
+      - name: Run clippy (tokio feature) and fail if any warnings
+        run: cargo clippy --features tokio -- -D warnings
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -69,6 +73,8 @@ jobs:
         run: Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceIndex, InterfaceAlias, IPAddress
       - name: Run tests
         run: cargo test --no-fail-fast -- --nocapture
+      - name: Run tests (tokio feature)
+        run: cargo test --features tokio --no-fail-fast -- --nocapture
 
   test-freebsd:
     # GitHub has no FreeBSD runners, so run the tests in a FreeBSD VM. FreeBSD has its own
