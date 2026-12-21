@@ -123,12 +123,12 @@ async fn from_std_converts_existing_tokio_socket() {
 }
 
 #[tokio::test]
-async fn to_tokio_socket_shares_handle_for_external_apis() {
+async fn try_clone_tokio_shares_handle_for_external_apis() {
     // Case A: an external API needs a &tokio::net::UdpSocket (e.g. to send).
     let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
     let addr = socket.local_addr().unwrap();
 
-    let shared = socket.to_tokio_socket().await.unwrap();
+    let shared = socket.try_clone_tokio().unwrap();
     assert_eq!(shared.local_addr().unwrap(), addr);
 
     // The library-side socket can send...
@@ -197,12 +197,12 @@ async fn try_recv_returns_none_when_empty_and_some_when_pending() {
 }
 
 #[tokio::test]
-async fn into_tokio_socket_consuming_conversion_keeps_socket_alive() {
+async fn into_tokio_consuming_conversion_keeps_socket_alive() {
     let socket = AsyncPktInfoUdpSocket::bind("0.0.0.0:0".parse().unwrap()).unwrap();
     let addr = socket.local_addr().unwrap();
 
     // Consume the wrapper; the same socket must come back out.
-    let tokio_socket = socket.into_tokio_socket().unwrap();
+    let tokio_socket = socket.into_tokio().unwrap();
     assert_eq!(tokio_socket.local_addr().unwrap(), addr);
 
     // Round-trip through the converted socket.

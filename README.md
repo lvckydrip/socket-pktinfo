@@ -90,8 +90,8 @@ Datagrams received *before* the conversion carry no packet info; the option
 applies to receives after the call.
 
 To hand the socket back to code expecting a plain `tokio::net::UdpSocket`,
-use `to_tokio_socket()` (shares the handle, wrapper keeps receiving with
-packet info) or `into_tokio_socket()` / `into_std()` (consumes the wrapper,
+use `try_clone_tokio()` (shares the handle, wrapper keeps receiving with
+packet info) or `into_tokio()` / `into_std()` (consumes the wrapper,
 single owner; packet-info reception ends).
 
 `AsyncPktInfoUdpSocket::try_recv` returns `Ok(None)` immediately when no
